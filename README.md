@@ -97,10 +97,6 @@ Track your meals, get personalized suggestions, and receive honest feedback abou
 ### Installation
 
 ```bash
-# Clone the repository
-git clone <your-repo-url>
-cd miziTracker
-
 # Install dependencies
 yarn install
 
