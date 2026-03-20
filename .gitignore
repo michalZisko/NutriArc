@@ -31,7 +31,26 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
+
+# Claude Code
+.claude/
+
+# lock file (using yarn)
+package-lock.json
+
+# editors
+.vscode/
+.idea/
+
+# EAS / cloud build
+eas.json
+
+# tests
+__tests__/
+jest.config.js
+jest.setup.js
 
 # typescript
 *.tsbuildinfo
