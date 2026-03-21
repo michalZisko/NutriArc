@@ -8,9 +8,11 @@ import {
   TextInput,
   Alert,
   ScrollView,
+  Dimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle } from 'react-native-svg';
+import { LineChart } from 'react-native-chart-kit';
 import { Colors, spacing, borderRadius, fontSize, fontWeight } from '../constants/theme';
 import { useTheme } from '../contexts/ThemeContext';
 import { FastingState, FastingRecord, FASTING_PRESETS } from '../types';
@@ -87,6 +89,8 @@ export default function FastingTimerModal({
   const [now, setNow] = useState(Date.now());
   const [history, setHistory] = useState<FastingRecord[]>([]);
   const [showHistory, setShowHistory] = useState(false);
+  const [historyTab, setHistoryTab] = useState<'timeline' | 'stats'>('timeline');
+  const [chartTooltip, setChartTooltip] = useState<{ x: number; y: number; value: number } | null>(null);
 
   // Load fasting state + history on mount / when modal becomes visible
   useEffect(() => {
@@ -266,8 +270,189 @@ export default function FastingTimerModal({
     </ScrollView>
   );
 
+  const renderStatsCharts = () => {
+    const screenWidth = Dimensions.get('window').width;
+    const chartWidth = screenWidth - spacing.lg * 4;
+
+    // Prepare chart data: last 30 fasts, chronological order
+    const chartFasts = [...history].reverse().slice(-30);
+    if (chartFasts.length < 2) {
+      return (
+        <View style={{ padding: spacing.lg, alignItems: 'center' as const }}>
+          <Text style={{ color: colors.textMuted, fontSize: fontSize.md }}>
+            Need at least 2 fasts to show charts
+          </Text>
+        </View>
+      );
+    }
+
+    const chartLabels = chartFasts.map((r, i) => {
+      // Show label every 5th point to avoid crowding
+      if (i % 5 === 0 || i === chartFasts.length - 1) {
+        const d = new Date(r.startTime);
+        return `${d.getMonth() + 1}/${d.getDate()}`;
+      }
+      return '';
+    });
+
+    const chartData = chartFasts.map(r => r.actualHours);
+
+    // Completion rate
+    const completionRate = totalFasts > 0
+      ? Math.round((completedFasts.length / totalFasts) * 100)
+      : 0;
+
+    // Completion ring SVG values
+    const COMP_RING_SIZE = 120;
+    const COMP_RADIUS = 48;
+    const COMP_STROKE = 10;
+    const COMP_CIRCUMFERENCE = 2 * Math.PI * COMP_RADIUS;
+    const compOffset = COMP_CIRCUMFERENCE * (1 - completionRate / 100);
+
+    // Parse accent color for chart-kit rgba
+    const hexToRgb = (hex: string) => {
+      const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+      return result ? { r: parseInt(result[1], 16), g: parseInt(result[2], 16), b: parseInt(result[3], 16) } : { r: 200, g: 150, b: 80 };
+    };
+    const accentRgb = hexToRgb(colors.accent);
+
+    return (
+      <View style={{ gap: spacing.lg }}>
+        {/* Duration over time chart */}
+        <View style={styles.statsRow}>
+          <View style={{ width: '100%' }}>
+            <Text style={{ fontSize: fontSize.sm, fontWeight: fontWeight.semibold as any, color: colors.textSecondary, marginBottom: spacing.sm }}>
+              Duration Over Time (hours)
+            </Text>
+            <LineChart
+              data={{
+                labels: chartLabels,
+                datasets: [{ data: chartData }],
+              }}
+              width={chartWidth}
+              height={180}
+              chartConfig={{
+                backgroundColor: colors.surface,
+                backgroundGradientFrom: colors.surface,
+                backgroundGradientTo: colors.surface,
+                color: (opacity = 1) => `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, ${opacity})`,
+                labelColor: () => colors.textMuted,
+                propsForDots: {
+                  r: '3',
+                  stroke: colors.accent,
+                  fill: colors.surface,
+                },
+                decimalPlaces: 1,
+              }}
+              bezier
+              withInnerLines={false}
+              fromZero={false}
+              onDataPointClick={({ x, y, value }) => setChartTooltip({ x, y, value })}
+              style={{ borderRadius: borderRadius.md }}
+            />
+            {chartTooltip && (
+              <View style={{
+                position: 'absolute',
+                left: chartTooltip.x - 20,
+                top: chartTooltip.y - 30,
+                backgroundColor: colors.text,
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                borderRadius: 6,
+              }}>
+                <Text style={{ color: colors.background, fontSize: fontSize.xs, fontWeight: fontWeight.bold as any }}>
+                  {chartTooltip.value.toFixed(1)}h
+                </Text>
+              </View>
+            )}
+          </View>
+        </View>
+
+        {/* Completion rate */}
+        <View style={[styles.statsRow, { alignItems: 'center', gap: spacing.lg }]}>
+          <View style={{ alignItems: 'center' as const }}>
+            <Svg width={COMP_RING_SIZE} height={COMP_RING_SIZE}>
+              <Circle
+                cx={COMP_RING_SIZE / 2}
+                cy={COMP_RING_SIZE / 2}
+                r={COMP_RADIUS}
+                stroke={colors.error + '30'}
+                strokeWidth={COMP_STROKE}
+                fill="none"
+              />
+              <Circle
+                cx={COMP_RING_SIZE / 2}
+                cy={COMP_RING_SIZE / 2}
+                r={COMP_RADIUS}
+                stroke={colors.success}
+                strokeWidth={COMP_STROKE}
+                fill="none"
+                strokeDasharray={`${COMP_CIRCUMFERENCE}`}
+                strokeDashoffset={compOffset}
+                strokeLinecap="round"
+                rotation="-90"
+                origin={`${COMP_RING_SIZE / 2}, ${COMP_RING_SIZE / 2}`}
+              />
+            </Svg>
+            <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontSize: fontSize.xl, fontWeight: fontWeight.bold as any, color: colors.text }}>
+                {completionRate}%
+              </Text>
+            </View>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: fontSize.md, fontWeight: fontWeight.semibold as any, color: colors.text, marginBottom: spacing.xs }}>
+              Completion Rate
+            </Text>
+            <Text style={{ fontSize: fontSize.sm, color: colors.textSecondary }}>
+              {completedFasts.length} completed / {totalFasts} total
+            </Text>
+            {totalFasts - completedFasts.length > 0 && (
+              <Text style={{ fontSize: fontSize.sm, color: colors.textMuted, marginTop: 2 }}>
+                {totalFasts - completedFasts.length} cancelled
+              </Text>
+            )}
+          </View>
+        </View>
+      </View>
+    );
+  };
+
   const renderHistorySection = () => (
     <View style={styles.historySection}>
+      {/* Tab pills */}
+      <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md }}>
+        {(['timeline', 'stats'] as const).map(tab => {
+          const selected = historyTab === tab;
+          return (
+            <TouchableOpacity
+              key={tab}
+              style={{
+                flex: 1,
+                paddingVertical: spacing.sm,
+                borderRadius: borderRadius.md,
+                backgroundColor: selected ? colors.accent : colors.surface,
+                borderWidth: 1,
+                borderColor: selected ? colors.accent : colors.border,
+                alignItems: 'center' as const,
+              }}
+              onPress={() => { setHistoryTab(tab); setChartTooltip(null); }}
+              activeOpacity={0.7}
+            >
+              <Text style={{
+                fontSize: fontSize.sm,
+                fontWeight: fontWeight.semibold as any,
+                color: selected ? colors.white : colors.text,
+              }}>
+                {tab === 'timeline' ? 'Timeline' : 'Stats'}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {historyTab === 'stats' ? renderStatsCharts() : (
+      <>
       {/* Stats summary */}
       <View style={styles.statsRow}>
         <View style={styles.statItem}>
@@ -372,6 +557,8 @@ export default function FastingTimerModal({
           );
         })}
       </View>
+      </>
+      )}
     </View>
   );
 

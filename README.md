@@ -28,19 +28,27 @@ Track your meals, get personalized suggestions, and receive honest feedback abou
 
 ### AI-Powered Features (requires Anthropic API key)
 
-- **NutriSupport** — personalized meal suggestions based on your goals, preferences, allergies, and remaining daily macros, with interactive chat for recipe adjustments
+- **NutriSupport** — personalized meal suggestions based on your goals, preferences, allergies, and remaining daily macros, with interactive chat for recipe adjustments. Every session is persisted — browse, read and delete past conversations from the history panel
 - **Insights** — brutally honest AI analysis of your eating habits (7/14/30 day periods)
 - **Nutrition Guardian** — sarcastic but motivating warnings when you log junk food or excessive portions
 
-### Smart Macro Goals
+### Smart Macro Goals & TDEE Calculator
 
-- Auto-calculated based on body weight with mode-specific ratios:
+- Onboarding collects height, date of birth, gender, and activity level for accurate TDEE
+- Tiered TDEE calculation:
+  1. **Mifflin-St Jeor** — when height + age + gender are available (most accurate)
+  2. **Katch-McArdle** — when body fat % is set (uses lean body mass)
+  3. **Simple** — weight × 22 × activity multiplier
+  4. **Legacy fallback** — weight × 30 (no profile data)
+- Activity multipliers: Sedentary 1.2 · Lightly Active 1.375 · Moderately Active 1.55 · Very Active 1.725 · Extremely Active 1.9
+- TDEE is adjusted down by 6% for conservative real-world estimates
+- Mode-specific macro ratios:
   - **Surplus** — 1.65g protein/kg, 1.0g fat/kg, +300 kcal
-  - **Maintenance** — 1.7g protein/kg, 1.1g fat/kg
-  - **Deficit** — 2.0g protein/kg, 1.0g fat/kg, -300 kcal
-  - **Aggressive Deficit** — 2.1g protein/kg, 1.0g fat/kg, -500 kcal
-- Base TDEE: 30 kcal/kg body weight
-- Carbs automatically adjusted to fill remaining calories
+  - **Maintenance** — 1.8g protein/kg, 1.1g fat/kg
+  - **Deficit** — 2.0g protein/kg, 1.0g fat/kg, −300 kcal
+  - **Aggressive Deficit** — 2.2g protein/kg, 0.9g fat/kg, −500 kcal
+- Carbs calculated from remaining calories after protein and fat
+- Changing activity level, height, gender, or weight in Settings updates macro preview live
 
 ### Personalized Experience
 
@@ -53,9 +61,15 @@ Track your meals, get personalized suggestions, and receive honest feedback abou
 
 - Preset fasting protocols: 16:8, 18:6, 20:4, 24h, 36h, or custom hours
 - Circular progress ring visualization
-- Fasting history timeline with completion status
+- Fasting history with two tabs: **Timeline** (completion status per session) and **Stats** (line chart of durations over last 30 fasts + completion rate donut ring)
 - Push notification on fast completion
 - State persisted across app restarts
+
+### Weekly Report
+
+- Auto-shown every Sunday evening (and on Monday morning if the app wasn't opened Sunday)
+- Push notification at 8 PM Sunday as a reminder
+- Structured data only — no AI: days tracked, logging streak, average kcal vs. goal, macro breakdown (protein/carbs/fat) with goal-hit days, weight change over the week
 
 ### Progress Photos
 
@@ -123,10 +137,10 @@ npx expo run:android
 
 ### Configuration
 
-1. Open the app and go to **Settings**
-2. Set up your **User Profile** (name, dietary preferences, allergies, weight)
-3. Add your **Anthropic API Key** to enable AI features
-4. Adjust **Daily Macro Goals** or let them auto-calculate from your weight and selected mode
+1. Open the app — the **Onboarding Wizard** walks you through name, dietary preferences, allergies, API key, body metrics (weight, height, date of birth, gender, activity level) and goal mode
+2. Macro targets are auto-calculated using the Mifflin-St Jeor formula based on your profile
+3. You can update all profile fields and macro mode any time in **Settings** — changes preview live before you save
+4. Add your **Anthropic API Key** in Settings to enable AI features
 
 ### Dev Mode
 
@@ -167,11 +181,12 @@ src/
 │   ├── FoodLibraryModal.tsx    # Custom food library + meal templates
 │   ├── FoodEntryCard.tsx       # Individual food entry display
 │   ├── MealSection.tsx         # Group foods by meal type
-│   ├── NutriSupportModal.tsx   # AI meal suggestions + interactive chat
+│   ├── NutriSupportModal.tsx   # AI meal suggestions + chat with persistent history
 │   ├── InsightsModal.tsx       # AI eating habit analysis
-│   ├── FastingTimerModal.tsx   # Fasting timer with presets & history
+│   ├── FastingTimerModal.tsx   # Fasting timer with presets, history & stats charts
 │   ├── ProgressPhotoModal.tsx  # Progress photos with weight tracking
-│   ├── OnboardingWizard.tsx    # 6-step onboarding setup
+│   ├── WeeklyReportModal.tsx   # Sunday weekly nutrition summary (no AI)
+│   ├── OnboardingWizard.tsx    # 6-step onboarding with TDEE setup
 │   ├── MacroProgressBar.tsx    # Horizontal macro progress indicator
 │   ├── MacroRing.tsx           # Circular macro progress ring
 │   ├── ThemedMacroBar.tsx      # Themed macro bar component
@@ -202,6 +217,6 @@ src/
 
 <div align="center">
 
-**v1.5.5** · Built by Michal Zisko · Powered by [Anthropic](https://anthropic.com)
+**v1.6.0** · Built by Michal Zisko · Powered by [Anthropic](https://anthropic.com)
 
 </div>

@@ -52,6 +52,9 @@ import Logo from '../components/Logo';
 import FoodLibraryModal from '../components/FoodLibraryModal';
 import ProgressPhotoModal from '../components/ProgressPhotoModal';
 import FastingTimerModal from '../components/FastingTimerModal';
+import WeeklyReportModal from '../components/WeeklyReportModal';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
 
 const formatDateDisplay = (dateStr: string): string => {
   const date = new Date(dateStr + 'T12:00:00');
@@ -212,6 +215,7 @@ export default function HomeScreen() {
   const [longestStreak, setLongestStreak] = useState(0);
   const [fastingState, setFastingState] = useState<FastingState | null>(null);
   const [showFastingModal, setShowFastingModal] = useState(false);
+  const [showWeeklyReport, setShowWeeklyReport] = useState(false);
   const [, setNow] = useState(Date.now());
 
   const checkForJunkFood = async (entries: FoodEntry[]) => {
@@ -285,6 +289,80 @@ export default function HomeScreen() {
       }
     };
     checkDailyCheckIn();
+  }, []);
+
+  // Weekly report: auto-show Sunday evening (after 8pm) or Monday morning (before noon)
+  useEffect(() => {
+    const checkWeeklyReport = async () => {
+      try {
+        const now = new Date();
+        const day = now.getDay(); // 0=Sun
+        const hour = now.getHours();
+        const isSundayEvening = day === 0 && hour >= 20;
+        const isMondayMorning = day === 1 && hour < 12;
+
+        if (!isSundayEvening && !isMondayMorning) return;
+
+        const todayStr = now.toISOString().split('T')[0];
+        const lastReport = await AsyncStorage.getItem('@nutriarc_last_weekly_report');
+
+        // Check if already shown this week (within last 2 days)
+        if (lastReport) {
+          const lastDate = new Date(lastReport + 'T00:00:00');
+          const diffDays = Math.floor((now.getTime() - lastDate.getTime()) / (1000 * 60 * 60 * 24));
+          if (diffDays < 2) return;
+        }
+
+        setShowWeeklyReport(true);
+      } catch {
+        // silently fail
+      }
+    };
+    checkWeeklyReport();
+  }, []);
+
+  // Schedule weekly report notification (Sunday 8 PM)
+  useEffect(() => {
+    const scheduleWeeklyNotification = async () => {
+      try {
+        // Cancel any previous weekly report notification
+        const existingId = await AsyncStorage.getItem('@nutriarc_weekly_notif_id');
+        if (existingId) {
+          await Notifications.cancelScheduledNotificationAsync(existingId);
+        }
+
+        const notifId = await Notifications.scheduleNotificationAsync({
+          content: {
+            title: 'Weekly Report Ready!',
+            body: 'Check how your nutrition week went. Tap to see your report.',
+            data: { type: 'weekly_report' },
+          },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.CALENDAR,
+            weekday: 1, // Sunday
+            hour: 20,
+            minute: 0,
+            repeats: true,
+          },
+        });
+
+        await AsyncStorage.setItem('@nutriarc_weekly_notif_id', notifId);
+      } catch {
+        // Notification scheduling failed — not critical
+      }
+    };
+    scheduleWeeklyNotification();
+  }, []);
+
+  // Handle notification tap for weekly report
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener(response => {
+      const data = response.notification.request.content.data;
+      if (data?.type === 'weekly_report') {
+        setShowWeeklyReport(true);
+      }
+    });
+    return () => subscription.remove();
   }, []);
 
   const totalProtein = entries.reduce((sum, e) => sum + e.protein_g, 0);
@@ -646,6 +724,11 @@ export default function HomeScreen() {
         visible={showFastingModal}
         onClose={() => setShowFastingModal(false)}
         onFastingStateChange={setFastingState}
+      />
+
+      <WeeklyReportModal
+        visible={showWeeklyReport}
+        onClose={() => setShowWeeklyReport(false)}
       />
 
       {/* Daily Check-in Modal */}

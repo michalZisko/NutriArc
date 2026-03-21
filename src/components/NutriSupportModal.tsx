@@ -19,8 +19,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { Colors, spacing, borderRadius, fontSize, fontWeight } from '../constants/theme';
 import { useTheme } from '../contexts/ThemeContext';
 import { suggestMeal, MealSuggestion, chatWithNutriSupport } from '../services/ai';
-import { getMealAverageKcal, getUserProfile } from '../database/database';
-import { UserProfile } from '../types';
+import { getMealAverageKcal, getUserProfile, saveChatMessage, getChatSession, getChatSessionsList, deleteChatSession } from '../database/database';
+import { UserProfile, ChatSession, ChatHistoryEntry } from '../types';
 
 interface NutriSupportModalProps {
   visible: boolean;
@@ -32,7 +32,7 @@ interface NutriSupportModalProps {
 }
 
 type MealType = 'breakfast' | 'lunch' | 'dinner';
-type Step = 'selectMeal' | 'setKcal' | 'loading' | 'result' | 'chat';
+type Step = 'selectMeal' | 'setKcal' | 'loading' | 'result' | 'chat' | 'history' | 'viewSession';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -94,6 +94,13 @@ export default function NutriSupportModal({
   const [detectedRecipe, setDetectedRecipe] = useState<DetectedRecipe | null>(null);
   const chatListRef = useRef<FlatList>(null);
 
+  // Chat history state
+  const [sessionId, setSessionId] = useState<string>('');
+  const [activeSession, setActiveSession] = useState(false);
+  const [pastSessions, setPastSessions] = useState<ChatSession[]>([]);
+  const [viewingMessages, setViewingMessages] = useState<ChatHistoryEntry[]>([]);
+  const viewingListRef = useRef<FlatList>(null);
+
   useEffect(() => {
     if (visible) {
       getUserProfile().then(setUserProfile).catch(() => {});
@@ -131,15 +138,28 @@ export default function NutriSupportModal({
   };
 
   const resetAndClose = () => {
-    setStep('selectMeal');
+    // Keep chat session alive so reopening resumes the conversation
+    if (!activeSession) {
+      setChatMessages([]);
+      setSessionId('');
+    }
+    setStep(activeSession ? 'chat' : 'selectMeal');
     setSelectedMealType(null);
     setTargetKcalInput('');
     setResult(null);
-    setChatMessages([]);
     setChatInput('');
     setChatLoading(false);
     setDetectedRecipe(null);
+    setViewingMessages([]);
     onClose();
+  };
+
+  const handleEndSession = () => {
+    setActiveSession(false);
+    setChatMessages([]);
+    setSessionId('');
+    setDetectedRecipe(null);
+    setStep('selectMeal');
   };
 
   const handleMealTypeSelect = (mealType: MealType) => {
@@ -147,13 +167,18 @@ export default function NutriSupportModal({
     setStep('setKcal');
   };
 
-  const handleStartChat = () => {
+  const handleStartChat = async () => {
+    const newSessionId = Date.now().toString();
     const greeting = userProfile?.name
       ? `Ahoj ${userProfile.name}! 🍳 Čo dnes varíme? Povedz mi, na čo máš chuť, a ja ti pomôžem naplánovať jedlo.`
       : 'Ahoj! 🍳 Čo dnes varíme? Povedz mi, na čo máš chuť, a ja ti pomôžem naplánovať jedlo.';
+    setSessionId(newSessionId);
+    setActiveSession(true);
     setChatMessages([{ role: 'assistant', content: greeting }]);
     setDetectedRecipe(null);
     setStep('chat');
+    // Persist greeting
+    await saveChatMessage(newSessionId, 'assistant', greeting);
   };
 
   const handleSendMessage = async () => {
@@ -167,6 +192,11 @@ export default function NutriSupportModal({
     setChatInput('');
     setChatLoading(true);
 
+    // Persist user message
+    if (sessionId) {
+      saveChatMessage(sessionId, 'user', text).catch(() => {});
+    }
+
     try {
       // Send only last 20 messages to API to control token usage
       const apiMessages = updatedMessages.slice(-20).map((m) => ({
@@ -177,6 +207,11 @@ export default function NutriSupportModal({
       const response = await chatWithNutriSupport(apiMessages, userProfile);
       const assistantMsg: ChatMessage = { role: 'assistant', content: response };
       setChatMessages((prev) => [...prev, assistantMsg]);
+
+      // Persist assistant message
+      if (sessionId) {
+        saveChatMessage(sessionId, 'assistant', response).catch(() => {});
+      }
 
       // Check for recipe in response
       const recipe = parseRecipeFromMessage(response);
@@ -224,17 +259,80 @@ export default function NutriSupportModal({
     }
   };
 
-  const renderHeader = () => (
-    <View style={styles.header}>
-      <TouchableOpacity onPress={step === 'chat' ? () => setStep('selectMeal') : resetAndClose} style={styles.closeButton}>
-        <Text style={styles.closeButtonText}>{step === 'chat' ? 'Back' : 'Close'}</Text>
-      </TouchableOpacity>
-      <Text style={styles.headerTitle}>NutriSupport</Text>
-      <TouchableOpacity onPress={resetAndClose} style={styles.closeButton}>
-        {step === 'chat' && <Text style={[styles.closeButtonText, { textAlign: 'right' }]}>Close</Text>}
-      </TouchableOpacity>
-    </View>
-  );
+  const handleShowHistory = async () => {
+    try {
+      const sessions = await getChatSessionsList();
+      setPastSessions(sessions);
+      setStep('history');
+    } catch {
+      setPastSessions([]);
+      setStep('history');
+    }
+  };
+
+  const handleViewSession = async (sid: string) => {
+    try {
+      const messages = await getChatSession(sid);
+      setViewingMessages(messages);
+      setStep('viewSession');
+    } catch {
+      Alert.alert('Error', 'Failed to load chat session.');
+    }
+  };
+
+  const handleDeleteSession = async (sid: string) => {
+    try {
+      await deleteChatSession(sid);
+      setPastSessions(prev => prev.filter(s => s.session_id !== sid));
+      // If we deleted the active session, clear it
+      if (sid === sessionId) {
+        setActiveSession(false);
+        setChatMessages([]);
+        setSessionId('');
+      }
+    } catch {
+      Alert.alert('Error', 'Failed to delete chat session.');
+    }
+  };
+
+  const renderHeader = () => {
+    const isChat = step === 'chat';
+    const isHistory = step === 'history';
+    const isViewSession = step === 'viewSession';
+
+    const handleLeftPress = () => {
+      if (isChat) {
+        handleEndSession();
+      } else if (isHistory || isViewSession) {
+        setStep(isViewSession ? 'history' : 'selectMeal');
+        setViewingMessages([]);
+      } else {
+        resetAndClose();
+      }
+    };
+
+    return (
+      <View style={styles.header}>
+        <TouchableOpacity onPress={handleLeftPress} style={styles.closeButton}>
+          <Text style={styles.closeButtonText}>
+            {isChat || isHistory || isViewSession ? 'Back' : 'Close'}
+          </Text>
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>
+          {isHistory ? 'Chat History' : isViewSession ? 'Past Chat' : 'NutriSupport'}
+        </Text>
+        <TouchableOpacity
+          onPress={isChat ? resetAndClose : step === 'selectMeal' ? handleShowHistory : undefined}
+          style={styles.closeButton}
+        >
+          {isChat && <Text style={[styles.closeButtonText, { textAlign: 'right' }]}>Close</Text>}
+          {step === 'selectMeal' && (
+            <Ionicons name="time-outline" size={22} color={colors.textSecondary} style={{ textAlign: 'right' }} />
+          )}
+        </TouchableOpacity>
+      </View>
+    );
+  };
 
   const renderSelectMeal = () => (
     <View style={styles.stepContainer}>
@@ -486,6 +584,74 @@ export default function NutriSupportModal({
     </KeyboardAvoidingView>
   );
 
+  const formatSessionDate = (timestamp: number) => {
+    const d = new Date(timestamp);
+    const now = new Date();
+    const diffDays = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
+    if (diffDays === 0) return 'Today';
+    if (diffDays === 1) return 'Yesterday';
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  };
+
+  const renderHistory = () => (
+    <View style={{ flex: 1 }}>
+      {pastSessions.length === 0 ? (
+        <View style={styles.loadingContainer}>
+          <Text style={styles.loadingText}>No chat history yet</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={pastSessions}
+          keyExtractor={(item) => item.session_id}
+          contentContainerStyle={{ padding: spacing.md }}
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              style={styles.historyItem}
+              onPress={() => handleViewSession(item.session_id)}
+              activeOpacity={0.7}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.historyDate}>{formatSessionDate(item.created_at)}</Text>
+                <Text style={styles.historyPreview} numberOfLines={1}>
+                  {item.first_message}
+                </Text>
+                <Text style={styles.historyMeta}>{item.message_count} messages</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => handleDeleteSession(item.session_id)}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                style={{ padding: spacing.sm }}
+              >
+                <Ionicons name="trash-outline" size={18} color={colors.textMuted} />
+              </TouchableOpacity>
+            </TouchableOpacity>
+          )}
+        />
+      )}
+    </View>
+  );
+
+  const renderViewSession = () => (
+    <FlatList
+      ref={viewingListRef}
+      data={viewingMessages}
+      keyExtractor={(item) => item.id.toString()}
+      contentContainerStyle={styles.chatList}
+      showsVerticalScrollIndicator={false}
+      renderItem={({ item }) => {
+        const isUser = item.role === 'user';
+        const displayText = stripRecipeMarkers(item.content);
+        return (
+          <View style={[styles.chatBubbleRow, isUser ? styles.chatBubbleRowUser : styles.chatBubbleRowBot]}>
+            <View style={[styles.chatBubble, isUser ? styles.chatBubbleUser : styles.chatBubbleBot]}>
+              <Text style={[styles.chatBubbleText, isUser && styles.chatBubbleTextUser]}>{displayText}</Text>
+            </View>
+          </View>
+        );
+      }}
+    />
+  );
+
   return (
     <Modal
       visible={visible}
@@ -500,6 +666,8 @@ export default function NutriSupportModal({
         {step === 'loading' && renderLoading()}
         {step === 'result' && renderResult()}
         {step === 'chat' && renderChat()}
+        {step === 'history' && renderHistory()}
+        {step === 'viewSession' && renderViewSession()}
       </View>
     </Modal>
   );
@@ -846,5 +1014,35 @@ const createStyles = (colors: Colors) => StyleSheet.create({
   },
   chatSendButtonDisabled: {
     backgroundColor: colors.surface,
+  },
+
+  // History styles
+  historyItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: borderRadius.lg,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.surfaceLight,
+  },
+  historyDate: {
+    fontSize: fontSize.xs,
+    color: colors.textMuted,
+    fontWeight: fontWeight.medium,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginBottom: 2,
+  },
+  historyPreview: {
+    fontSize: fontSize.md,
+    color: colors.text,
+    fontWeight: fontWeight.medium,
+    marginBottom: 2,
+  },
+  historyMeta: {
+    fontSize: fontSize.xs,
+    color: colors.textMuted,
   },
 });

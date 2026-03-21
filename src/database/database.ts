@@ -14,6 +14,10 @@ import {
   ProgressPhoto,
   FastingRecord,
   FastingResult,
+  ChatSession,
+  ChatHistoryEntry,
+  WeeklyReport,
+  ACTIVITY_LEVEL_OPTIONS,
 } from '../types';
 
 let db: SQLite.SQLiteDatabase | null = null;
@@ -102,6 +106,16 @@ async function initDatabase(database: SQLite.SQLiteDatabase): Promise<void> {
       actual_hours REAL NOT NULL,
       result TEXT NOT NULL DEFAULT 'completed'
     );
+
+    CREATE TABLE IF NOT EXISTS chat_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_chat_session ON chat_history(session_id);
+
   `);
 
   // Ensure goals row exists
@@ -331,9 +345,65 @@ export async function getLatestWeight(): Promise<WeightRecord | null> {
 
 // ========== Macro Goals Calculation ==========
 
+/**
+ * Calculate age in years from a YYYY-MM-DD date of birth string.
+ */
+function calculateAge(dateOfBirth: string): number {
+  const dob = new Date(dateOfBirth + 'T00:00:00');
+  const today = new Date();
+  let age = today.getFullYear() - dob.getFullYear();
+  const monthDiff = today.getMonth() - dob.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dob.getDate())) {
+    age--;
+  }
+  return age;
+}
+
+/**
+ * Calculate TDEE using tiered approach:
+ * 1. Mifflin-St Jeor (if height, age, gender available)
+ * 2. Katch-McArdle (if body fat % available)
+ * 3. Simple with activity multiplier (weight * 22 * multiplier)
+ * 4. Legacy fallback (weight * 30)
+ */
+function calculateTDEE(weight_kg: number, profile?: UserProfile): number {
+  if (!profile) {
+    // Legacy fallback — no profile available
+    return Math.ceil(weight_kg * 30);
+  }
+
+  const activityOption = ACTIVITY_LEVEL_OPTIONS.find(o => o.value === profile.activityLevel);
+  const multiplier = activityOption?.multiplier ?? 1.55;
+
+  // Tier 1: Mifflin-St Jeor (most accurate when all data available)
+  if (
+    profile.height_cm > 0 &&
+    profile.dateOfBirth.length > 0 &&
+    profile.gender !== 'other'
+  ) {
+    const age = calculateAge(profile.dateOfBirth);
+    if (age > 0 && age < 120) {
+      const baseBMR = 10 * weight_kg + 6.25 * profile.height_cm - 5 * age;
+      const bmr = profile.gender === 'male' ? baseBMR + 5 : baseBMR - 161;
+      return Math.ceil(bmr * multiplier);
+    }
+  }
+
+  // Tier 2: Katch-McArdle (uses lean body mass)
+  if (profile.bodyFatPercent > 0 && profile.bodyFatPercent < 60) {
+    const leanBodyMass = weight_kg * (1 - profile.bodyFatPercent / 100);
+    const bmr = 370 + 21.6 * leanBodyMass;
+    return Math.ceil(bmr * multiplier);
+  }
+
+  // Tier 3: Simple with activity multiplier
+  return Math.ceil(weight_kg * 22 * multiplier);
+}
+
 export function calculateMacrosFromWeight(
   weight_kg: number,
-  mode: MacroMode
+  mode: MacroMode,
+  profile?: UserProfile
 ): MacroGoals {
   if (weight_kg <= 0) {
     return { protein_g: 150, carbs_g: 250, fat_g: 70 };
@@ -366,8 +436,8 @@ export function calculateMacrosFromWeight(
   const protein_g = Math.round(weight_kg * proteinPerKg);
   const fat_g = Math.round(weight_kg * fatPerKg);
 
-  // Base TDEE: 30 kcal per kg, rounded up to nearest 1 kcal
-  let totalKcal = Math.ceil(weight_kg * 30);
+  // Calculate TDEE using tiered approach, reduced by 6% for more conservative estimates
+  let totalKcal = Math.round(calculateTDEE(weight_kg, profile) * 0.94);
 
   if (mode === 'surplus') {
     totalKcal += 300;
@@ -660,4 +730,133 @@ export async function getLongestStreak(): Promise<number> {
     prevDate = d;
   }
   return longest;
+}
+
+// ========== Chat History ==========
+
+export async function saveChatMessage(
+  sessionId: string,
+  role: string,
+  content: string
+): Promise<number> {
+  const database = await getDatabase();
+  const result = await database.runAsync(
+    'INSERT INTO chat_history (session_id, role, content, created_at) VALUES (?, ?, ?, ?)',
+    sessionId, role, content, Date.now()
+  );
+  return result.lastInsertRowId;
+}
+
+export async function getChatSession(sessionId: string): Promise<ChatHistoryEntry[]> {
+  const database = await getDatabase();
+  return await database.getAllAsync<ChatHistoryEntry>(
+    'SELECT id, session_id as session_id, role, content, created_at as created_at FROM chat_history WHERE session_id = ? ORDER BY created_at ASC',
+    sessionId
+  );
+}
+
+export async function getChatSessionsList(): Promise<ChatSession[]> {
+  const database = await getDatabase();
+  const rows = await database.getAllAsync<{
+    session_id: string;
+    first_message: string;
+    created_at: number;
+    message_count: number;
+  }>(
+    `SELECT
+      session_id,
+      (SELECT content FROM chat_history ch2 WHERE ch2.session_id = ch.session_id AND ch2.role = 'user' ORDER BY created_at ASC LIMIT 1) as first_message,
+      MIN(created_at) as created_at,
+      COUNT(*) as message_count
+    FROM chat_history ch
+    GROUP BY session_id
+    ORDER BY created_at DESC
+    LIMIT 50`
+  );
+  return rows.map(r => ({
+    session_id: r.session_id,
+    first_message: r.first_message || 'Chat session',
+    created_at: r.created_at,
+    message_count: r.message_count,
+  }));
+}
+
+export async function deleteChatSession(sessionId: string): Promise<void> {
+  const database = await getDatabase();
+  await database.runAsync('DELETE FROM chat_history WHERE session_id = ?', sessionId);
+}
+
+// ========== Weekly Report ==========
+
+export async function getWeeklyReportData(
+  weekStartDate: string,
+  weekEndDate: string
+): Promise<WeeklyReport> {
+  const database = await getDatabase();
+
+  // Get daily summaries for the week
+  const dailyData = await database.getAllAsync<DailySummary>(
+    'SELECT * FROM daily_summary WHERE date >= ? AND date <= ? ORDER BY date ASC',
+    weekStartDate, weekEndDate
+  );
+
+  // Filter to days with actual tracking
+  const trackedDays = dailyData.filter(d => d.total_kcal > 0);
+  const daysTracked = trackedDays.length;
+
+  // Get goals
+  const goals = await getGoals();
+  const calorieGoal = Math.round(goals.protein_g * 4 + goals.carbs_g * 4 + goals.fat_g * 9);
+
+  // Calculate averages
+  const avgCalories = daysTracked > 0
+    ? Math.round(trackedDays.reduce((s, d) => s + d.total_kcal, 0) / daysTracked)
+    : 0;
+  const avgProtein = daysTracked > 0
+    ? Math.round(trackedDays.reduce((s, d) => s + d.total_protein_g, 0) / daysTracked)
+    : 0;
+  const avgCarbs = daysTracked > 0
+    ? Math.round(trackedDays.reduce((s, d) => s + d.total_carbs_g, 0) / daysTracked)
+    : 0;
+  const avgFat = daysTracked > 0
+    ? Math.round(trackedDays.reduce((s, d) => s + d.total_fat_g, 0) / daysTracked)
+    : 0;
+
+  // Count days protein goal was met
+  const proteinGoalMetDays = trackedDays.filter(d => d.total_protein_g >= goals.protein_g).length;
+
+  // Count days calories deviate >15% from goal
+  const caloriesOverDays = trackedDays.filter(d => d.total_kcal > calorieGoal * 1.15).length;
+  const caloriesUnderDays = trackedDays.filter(d => d.total_kcal < calorieGoal * 0.85).length;
+
+  // Weight change
+  const weightRecords = await database.getAllAsync<{ weight_kg: number }>(
+    'SELECT weight_kg FROM weight_history WHERE date >= ? AND date <= ? ORDER BY date ASC',
+    weekStartDate, weekEndDate
+  );
+  const weightChange = weightRecords.length >= 2
+    ? Math.round((weightRecords[weightRecords.length - 1].weight_kg - weightRecords[0].weight_kg) * 10) / 10
+    : null;
+
+  // Current streak
+  const currentStreak = await getCurrentStreak();
+
+  return {
+    weekStartDate,
+    weekEndDate,
+    daysTracked,
+    avgCalories,
+    calorieGoal,
+    avgProtein,
+    proteinGoal: goals.protein_g,
+    avgCarbs,
+    carbsGoal: goals.carbs_g,
+    avgFat,
+    fatGoal: goals.fat_g,
+    proteinGoalMetDays,
+    caloriesOverDays,
+    caloriesUnderDays,
+    weightChange,
+    currentStreak,
+  };
 }

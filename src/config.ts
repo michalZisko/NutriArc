@@ -9,7 +9,7 @@ export type AppMode = "dev" | "prod";
 // ============================================
 export const APP_MODE: AppMode = "prod";
 
-export const APP_VERSION = "1.5.5";
+export const APP_VERSION = "1.6.0";
 
 export function isDevMode(): boolean {
     return APP_MODE === "dev";

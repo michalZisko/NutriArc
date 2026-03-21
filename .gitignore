@@ -58,3 +58,5 @@ jest.setup.js
 # generated native folders
 /ios
 /android
+
+CLAUDE.md

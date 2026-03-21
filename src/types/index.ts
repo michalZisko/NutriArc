@@ -40,6 +40,20 @@ export type DietaryPreference =
   | 'keto'
   | 'paleo';
 
+// ========== Activity Level & Gender ==========
+
+export type ActivityLevel = 'sedentary' | 'lightly_active' | 'moderately_active' | 'very_active' | 'extremely_active';
+
+export const ACTIVITY_LEVEL_OPTIONS: { value: ActivityLevel; label: string; multiplier: number; description: string }[] = [
+  { value: 'sedentary', label: 'Sedentary', multiplier: 1.2, description: 'Little or no exercise' },
+  { value: 'lightly_active', label: 'Lightly Active', multiplier: 1.375, description: 'Light exercise 1-3 days/week' },
+  { value: 'moderately_active', label: 'Moderately Active', multiplier: 1.55, description: 'Moderate exercise 3-5 days/week' },
+  { value: 'very_active', label: 'Very Active', multiplier: 1.725, description: 'Hard exercise 6-7 days/week' },
+  { value: 'extremely_active', label: 'Extremely Active', multiplier: 1.9, description: 'Very hard exercise, physical job' },
+];
+
+export type Gender = 'male' | 'female' | 'other';
+
 export const DIETARY_OPTIONS: { value: DietaryPreference; label: string; icon: string }[] = [
   { value: 'omnivore', label: 'Omnivore', icon: '🍽️' },
   { value: 'vegetarian', label: 'Vegetarian', icon: '🥬' },
@@ -58,6 +72,9 @@ export interface UserProfile {
   favoriteFoods: string[];
   dislikedFoods: string[];
   weight_kg: number;
+  height_cm: number; // 0 if not set
+  gender: Gender; // 'other' if not set
+  activityLevel: ActivityLevel;
   bodyFatPercent: number; // 0 if not set
   muscleMassPercent: number; // 0 if not set
   targetWeight_kg: number;
@@ -73,6 +90,9 @@ export const DEFAULT_USER_PROFILE: UserProfile = {
   favoriteFoods: [],
   dislikedFoods: [],
   weight_kg: 0,
+  height_cm: 0,
+  gender: 'other',
+  activityLevel: 'moderately_active',
   bodyFatPercent: 0,
   muscleMassPercent: 0,
   targetWeight_kg: 0,
@@ -178,6 +198,44 @@ export interface FoodSearchResult {
   fat_per100g: number;
   fiber_per100g?: number;
   defaultServingG: number;
+}
+
+// ========== Chat History ==========
+
+export interface ChatSession {
+  session_id: string;
+  first_message: string;
+  created_at: number; // timestamp ms
+  message_count: number;
+}
+
+export interface ChatHistoryEntry {
+  id: number;
+  session_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  created_at: number; // timestamp ms
+}
+
+// ========== Weekly Report ==========
+
+export interface WeeklyReport {
+  weekStartDate: string; // YYYY-MM-DD (Monday)
+  weekEndDate: string; // YYYY-MM-DD (Sunday)
+  daysTracked: number;
+  avgCalories: number;
+  calorieGoal: number;
+  avgProtein: number;
+  proteinGoal: number;
+  avgCarbs: number;
+  carbsGoal: number;
+  avgFat: number;
+  fatGoal: number;
+  proteinGoalMetDays: number;
+  caloriesOverDays: number; // days >15% over goal
+  caloriesUnderDays: number; // days >15% under goal
+  weightChange: number | null; // null if no weight data
+  currentStreak: number;
 }
 
 // ========== Fasting History ==========

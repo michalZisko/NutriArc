@@ -23,6 +23,9 @@ import {
   DIETARY_OPTIONS,
   DietaryPreference,
   MacroMode,
+  ACTIVITY_LEVEL_OPTIONS,
+  ActivityLevel,
+  Gender,
 } from '../types';
 import {
   saveUserProfile,
@@ -100,7 +103,7 @@ export default function OnboardingWizard({ onComplete }: OnboardingWizardProps) 
   const handleComplete = async () => {
     await saveUserProfile(profile);
     if (profile.weight_kg > 0) {
-      const goals = calculateMacrosFromWeight(profile.weight_kg, profile.macroMode);
+      const goals = calculateMacrosFromWeight(profile.weight_kg, profile.macroMode, profile);
       await updateGoals(goals);
       const today = new Date().toISOString().split('T')[0];
       await saveWeightRecord({
@@ -119,7 +122,7 @@ export default function OnboardingWizard({ onComplete }: OnboardingWizardProps) 
 
   // Compute macros preview for step 4
   const macroPreview = profile.weight_kg > 0
-    ? calculateMacrosFromWeight(profile.weight_kg, profile.macroMode)
+    ? calculateMacrosFromWeight(profile.weight_kg, profile.macroMode, profile)
     : null;
   const previewKcal = macroPreview
     ? macroPreview.protein_g * 4 + macroPreview.carbs_g * 4 + macroPreview.fat_g * 9
@@ -307,6 +310,67 @@ export default function OnboardingWizard({ onComplete }: OnboardingWizardProps) 
         </View>
       </View>
 
+      <View style={styles.weightRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.fieldLabel, { marginTop: spacing.md }]}>Height (cm)</Text>
+          <TextInput
+            style={styles.textInput}
+            value={profile.height_cm > 0 ? String(profile.height_cm) : ''}
+            onChangeText={text => {
+              const num = Math.max(0, parseFloat(text) || 0);
+              updateProfile({ height_cm: num });
+            }}
+            placeholder="optional"
+            placeholderTextColor={colors.textMuted}
+            keyboardType="decimal-pad"
+          />
+        </View>
+        <View style={{ width: spacing.md }} />
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.fieldLabel, { marginTop: spacing.md }]}>Gender</Text>
+          <View style={[styles.modeRow, { marginTop: 0 }]}>
+            {(['male', 'female', 'other'] as Gender[]).map(g => {
+              const selected = profile.gender === g;
+              const labels: Record<Gender, string> = { male: 'Male', female: 'Female', other: 'Other' };
+              return (
+                <TouchableOpacity
+                  key={g}
+                  style={[styles.modeCard, selected && styles.modeCardSelected, { paddingVertical: 10 }]}
+                  onPress={() => updateProfile({ gender: g })}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.modeLabel, selected && styles.modeLabelSelected, { fontSize: fontSize.xs }]}>
+                    {labels[g]}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      </View>
+
+      <Text style={[styles.fieldLabel, { marginTop: spacing.lg }]}>Activity Level</Text>
+      <View style={styles.activityList}>
+        {ACTIVITY_LEVEL_OPTIONS.map(opt => {
+          const selected = profile.activityLevel === opt.value;
+          return (
+            <TouchableOpacity
+              key={opt.value}
+              style={[styles.activityCard, selected && styles.activityCardSelected]}
+              onPress={() => updateProfile({ activityLevel: opt.value })}
+              activeOpacity={0.7}
+            >
+              <Text style={[styles.modeLabel, selected && styles.modeLabelSelected]}>
+                {opt.label}
+              </Text>
+              <Text style={[styles.modeDesc, selected && styles.modeDescSelected]}>
+                {opt.description}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
       <Text style={[styles.fieldLabel, { marginTop: spacing.lg }]}>Goal Mode</Text>
       <View style={styles.modeRow}>
         {MACRO_MODE_OPTIONS.map(opt => {
@@ -373,6 +437,9 @@ export default function OnboardingWizard({ onComplete }: OnboardingWizardProps) 
     if (profile.allergies.length > 0) filled.push(`Allergies: ${profile.allergies.join(', ')}`);
     if (profile.weight_kg > 0) filled.push(`Weight: ${profile.weight_kg} kg`);
     if (profile.targetWeight_kg > 0) filled.push(`Target: ${profile.targetWeight_kg} kg`);
+    if (profile.height_cm > 0) filled.push(`Height: ${profile.height_cm} cm`);
+    const actLabel = ACTIVITY_LEVEL_OPTIONS.find(o => o.value === profile.activityLevel)?.label;
+    if (actLabel && profile.activityLevel !== 'moderately_active') filled.push(`Activity: ${actLabel}`);
 
     return (
       <View style={styles.stepCenter}>
@@ -741,6 +808,22 @@ const createStyles = (colors: Colors) => StyleSheet.create({
   modeDescSelected: {
     color: colors.white,
     opacity: 0.8,
+  },
+  // Activity level list
+  activityList: {
+    gap: spacing.sm,
+  },
+  activityCard: {
+    backgroundColor: colors.surface,
+    borderRadius: borderRadius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
+  activityCardSelected: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
   },
   // Macro preview
   macroPreview: {

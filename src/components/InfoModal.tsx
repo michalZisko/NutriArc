@@ -136,9 +136,10 @@ export default function InfoModal({ visible, onClose }: InfoModalProps) {
             <Text style={styles.sectionTitle}>👤 User Profile</Text>
             <Text style={styles.sectionText}>
               Set up your profile in Settings with your name, dietary
-              preferences, allergies, and weight goals. This personalizes
-              all AI features — meal suggestions avoid your allergens and
-              respect your dietary preferences.
+              preferences, allergies, weight, height, date of birth, gender,
+              and activity level. This personalizes all AI features — meal
+              suggestions avoid your allergens and respect your dietary
+              preferences.
             </Text>
           </View>
 
@@ -146,11 +147,29 @@ export default function InfoModal({ visible, onClose }: InfoModalProps) {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>🎯 Smart Macro Goals</Text>
             <Text style={styles.sectionText}>
-              When you set your weight, NutriArc automatically calculates
-              optimal macro targets: 2g protein per kg, 1.1g fat per kg,
-              and carbs to fill the remaining calories. Choose between
-              Surplus (+300 kcal), Maintenance, or Deficit (-300 kcal)
-              modes.
+              NutriArc uses a tiered TDEE calculation to set your calorie
+              target:
+            </Text>
+            <Text style={styles.sectionText}>
+              {'1.'} Mifflin-St Jeor (most accurate) — used when height, date
+              of birth and gender are set.{'\n'}
+              {'2.'} Katch-McArdle — used when body fat % is set.{'\n'}
+              {'3.'} Simple formula — weight × 22 × activity multiplier.
+            </Text>
+            <Text style={styles.sectionText}>
+              Your activity level (Sedentary → Extremely Active) scales the
+              TDEE with a multiplier from 1.2 to 1.9. Choose a goal mode:
+            </Text>
+            <Text style={styles.sectionText}>
+              {'• Surplus'} +300 kcal · 1.65g protein/kg{'\n'}
+              {'• Maintenance'} baseline · 1.8g protein/kg{'\n'}
+              {'• Deficit'} −300 kcal · 2.0g protein/kg{'\n'}
+              {'• Aggressive Deficit'} −500 kcal · 2.2g protein/kg
+            </Text>
+            <Text style={styles.sectionText}>
+              Carbs are calculated from the remaining calories after protein
+              and fat. Changing your activity level, height, gender, or weight
+              in Settings updates the macro preview live — tap Save to apply.
             </Text>
           </View>
 
@@ -166,6 +185,12 @@ export default function InfoModal({ visible, onClose }: InfoModalProps) {
             <Text style={styles.sectionText}>
               Ask for a full 7-day meal plan with a combined shopping list —
               then export the list to your favorite shopping app.
+            </Text>
+            <Text style={styles.sectionText}>
+              Every conversation is saved automatically. Tap the history icon
+              in the header to browse past sessions, read them in full, or
+              delete ones you no longer need. Your active session is preserved
+              when you close the modal and resumes where you left off.
             </Text>
           </View>
 
@@ -255,6 +280,28 @@ export default function InfoModal({ visible, onClose }: InfoModalProps) {
               During an active fast, adding food is blocked with a
               motivational prompt to help you stay on track. You'll receive
               a notification when your fast is complete.
+            </Text>
+            <Text style={styles.sectionText}>
+              The History section has two tabs — Timeline shows your past
+              fasts with completion status, and Stats shows a line chart of
+              your fast durations over the last 30 sessions plus a completion
+              rate ring so you can track your consistency over time.
+            </Text>
+          </View>
+
+          {/* Weekly Report */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>📋 Weekly Report</Text>
+            <Text style={styles.sectionText}>
+              Every Sunday evening NutriArc automatically shows a structured
+              summary of your week: days tracked, logging streak, average
+              calories vs. goal, macro breakdown with goal-hit days for
+              protein, carbs and fat, and your weight change over the period.
+            </Text>
+            <Text style={styles.sectionText}>
+              You'll also receive a notification at 8 PM on Sunday as a
+              reminder to review your progress. The report can be reopened
+              any time from the home screen.
             </Text>
           </View>
 

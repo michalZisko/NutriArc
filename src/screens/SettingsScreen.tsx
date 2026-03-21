@@ -15,6 +15,7 @@ import {
     Switch,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 
 import {
@@ -42,6 +43,9 @@ import {
     MacroMode,
     DIETARY_OPTIONS,
     DietaryPreference,
+    ACTIVITY_LEVEL_OPTIONS,
+    ActivityLevel,
+    Gender,
 } from "../types";
 
 // ========== Stepper Button ==========
@@ -325,6 +329,9 @@ export default function SettingsScreen() {
     // Track original weight to detect changes
     const [originalWeight, setOriginalWeight] = useState(0);
 
+    // Track whether user has interacted with profile fields (skip initial load)
+    const profileTouched = useRef(false);
+
     useEffect(() => {
         loadAll();
     }, []);
@@ -345,6 +352,7 @@ export default function SettingsScreen() {
             setProfile(userProfile);
             setMacroMode(userProfile.macroMode);
             setOriginalWeight(userProfile.weight_kg);
+
         } catch (error) {
             console.error("Failed to load settings:", error);
         } finally {
@@ -355,8 +363,24 @@ export default function SettingsScreen() {
     // ========== Profile handlers ==========
 
     const updateProfile = (updates: Partial<UserProfile>) => {
+        profileTouched.current = true;
         setProfile((prev) => ({ ...prev, ...updates }));
     };
+
+    // Live macro preview: recalculate when TDEE-relevant profile fields change
+    useEffect(() => {
+        if (!profileTouched.current) return;
+        if (profile.weight_kg > 0) {
+            const newGoals = calculateMacrosFromWeight(
+                profile.weight_kg,
+                macroMode,
+                { ...profile, macroMode }
+            );
+            setProtein(newGoals.protein_g);
+            setCarbs(newGoals.carbs_g);
+            setFat(newGoals.fat_g);
+        }
+    }, [profile.weight_kg, profile.height_cm, profile.gender, profile.activityLevel, profile.bodyFatPercent, profile.dateOfBirth]);
 
     const handleSaveProfile = async () => {
         try {
@@ -380,7 +404,8 @@ export default function SettingsScreen() {
                 // Auto-calculate macros from weight
                 const newGoals = calculateMacrosFromWeight(
                     profile.weight_kg,
-                    macroMode
+                    macroMode,
+                    { ...profile, macroMode }
                 );
                 setProtein(newGoals.protein_g);
                 setCarbs(newGoals.carbs_g);
@@ -404,7 +429,7 @@ export default function SettingsScreen() {
     const handleMacroModeChange = (mode: MacroMode) => {
         setMacroMode(mode);
         if (profile.weight_kg > 0) {
-            const newGoals = calculateMacrosFromWeight(profile.weight_kg, mode);
+            const newGoals = calculateMacrosFromWeight(profile.weight_kg, mode, { ...profile, macroMode: mode });
             setProtein(newGoals.protein_g);
             setCarbs(newGoals.carbs_g);
             setFat(newGoals.fat_g);
@@ -826,6 +851,97 @@ export default function SettingsScreen() {
                                     keyboardType='decimal-pad'
                                 />
                             </View>
+                        </View>
+
+                        <View style={styles.divider} />
+
+                        {/* Height */}
+                        <Text style={styles.fieldLabel}>Height (cm)</Text>
+                        <TextInput
+                            style={styles.textInput}
+                            value={
+                                profile.height_cm > 0
+                                    ? String(profile.height_cm)
+                                    : ""
+                            }
+                            onChangeText={(text) => {
+                                const num = Math.max(0, parseFloat(text) || 0);
+                                updateProfile({ height_cm: num });
+                            }}
+                            placeholder='optional'
+                            placeholderTextColor={colors.textMuted}
+                            keyboardType='decimal-pad'
+                        />
+
+                        {/* Gender */}
+                        <Text style={[styles.fieldLabel, { marginTop: spacing.md }]}>Gender</Text>
+                        <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm }}>
+                            {(['male', 'female', 'other'] as Gender[]).map(g => {
+                                const selected = profile.gender === g;
+                                const labels: Record<Gender, string> = { male: 'Male', female: 'Female', other: 'Other' };
+                                return (
+                                    <TouchableOpacity
+                                        key={g}
+                                        style={{
+                                            flex: 1,
+                                            backgroundColor: selected ? colors.accent : colors.surface,
+                                            borderRadius: borderRadius.md,
+                                            borderWidth: 1,
+                                            borderColor: selected ? colors.accent : colors.border,
+                                            paddingVertical: 10,
+                                            alignItems: 'center' as const,
+                                        }}
+                                        onPress={() => updateProfile({ gender: g })}
+                                        activeOpacity={0.7}
+                                    >
+                                        <Text style={{
+                                            fontSize: fontSize.sm,
+                                            fontWeight: fontWeight.semibold as any,
+                                            color: selected ? colors.white : colors.text,
+                                        }}>
+                                            {labels[g]}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
+
+                        {/* Activity Level */}
+                        <Text style={[styles.fieldLabel, { marginTop: spacing.sm }]}>Activity Level</Text>
+                        <View style={{ gap: spacing.xs, marginBottom: spacing.sm }}>
+                            {ACTIVITY_LEVEL_OPTIONS.map(opt => {
+                                const selected = profile.activityLevel === opt.value;
+                                return (
+                                    <TouchableOpacity
+                                        key={opt.value}
+                                        style={{
+                                            backgroundColor: selected ? colors.accent : colors.surface,
+                                            borderRadius: borderRadius.md,
+                                            borderWidth: 1,
+                                            borderColor: selected ? colors.accent : colors.border,
+                                            paddingVertical: spacing.sm,
+                                            paddingHorizontal: spacing.md,
+                                        }}
+                                        onPress={() => updateProfile({ activityLevel: opt.value })}
+                                        activeOpacity={0.7}
+                                    >
+                                        <Text style={{
+                                            fontSize: fontSize.sm,
+                                            fontWeight: fontWeight.semibold as any,
+                                            color: selected ? colors.white : colors.text,
+                                        }}>
+                                            {opt.label}
+                                        </Text>
+                                        <Text style={{
+                                            fontSize: fontSize.xs,
+                                            color: selected ? colors.white : colors.textMuted,
+                                            opacity: selected ? 0.8 : 1,
+                                        }}>
+                                            {opt.description}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
                         </View>
 
                         <View style={styles.divider} />
